@@ -28,6 +28,7 @@ import * as semver from './util/semver'
 import { getTextWithoutComments } from './util/doc'
 import { docsUrl } from './util/docsUrl'
 import { ensureArray } from './util/array'
+import { groupClassItems } from './util/groupClassItems'
 import { getClassAttributeLexer, getComputedClassAttributeLexer } from './util/lexers'
 import { validateApply } from './util/validateApply'
 import { flagEnabled } from './util/flagEnabled'
@@ -296,43 +297,37 @@ export function completionsFromClassList(
       }
     }
 
+    let utilityPrefix = partialClassName.slice(offset)
+    if (important) utilityPrefix = utilityPrefix.slice(0, -1)
+
+    let defaultData = {
+      ...(state.completionItemData ?? {}),
+      ...(important ? { important } : {}),
+      variants: existingVariants,
+    }
+
+    let { items: classItems, hasGroups } = groupClassItems(
+      state.classList,
+      utilityPrefix,
+      4,
+      defaultData,
+      (className) =>
+        state.blocklist?.includes([...existingVariants, className].join(state.separator)) ?? false,
+    )
+
+    if (prefix.length > 0 && existingVariants.length === 0) {
+      for (let item of classItems) {
+        item.label = `${prefix}:${item.label}`
+      }
+    }
+
     return withDefaults(
       {
-        isIncomplete: false,
-        items: items.concat(
-          state.classList.reduce<CompletionItem[]>((items, [className, { color }], index) => {
-            if (state.blocklist?.includes([...existingVariants, className].join(state.separator))) {
-              return items
-            }
-
-            let kind = color ? CompletionItemKind.Color : CompletionItemKind.Constant
-            let documentation: string | undefined
-
-            if (color && typeof color !== 'string') {
-              documentation = formatColor(color)
-            }
-
-            if (prefix.length > 0 && existingVariants.length === 0) {
-              className = `${prefix}:${className}`
-            }
-
-            items.push({
-              label: className,
-              kind,
-              ...(documentation ? { documentation } : {}),
-              sortText: naturalExpand(index, state.classList.length),
-            })
-
-            return items
-          }, [] as CompletionItem[]),
-        ),
+        isIncomplete: hasGroups,
+        items: items.concat(classItems),
       },
       {
-        data: {
-          ...(state.completionItemData ?? {}),
-          ...(important ? { important } : {}),
-          variants: existingVariants,
-        },
+        data: defaultData,
         range: replacementRange,
       },
       state.editor.capabilities.itemDefaults,
@@ -528,41 +523,32 @@ export function completionsFromClassList(
     }
 
     if (state.classList) {
+      let utilityPrefix = partialClassName.slice(offset)
+      if (important) utilityPrefix = utilityPrefix.slice(1)
+
+      let defaultData = {
+        ...(state.completionItemData ?? {}),
+        ...(important ? { important } : {}),
+        variants: existingVariants,
+      }
+
+      let { items: classItems, hasGroups } = groupClassItems(
+        state.classList,
+        utilityPrefix,
+        4,
+        defaultData,
+        (className) =>
+          state.blocklist?.includes([...existingVariants, className].join(state.separator)) ??
+          false,
+      )
+
       return withDefaults(
         {
-          isIncomplete: false,
-          items: items.concat(
-            state.classList.reduce<CompletionItem[]>((items, [className, { color }], index) => {
-              if (
-                state.blocklist?.includes([...existingVariants, className].join(state.separator))
-              ) {
-                return items
-              }
-
-              let kind = color ? CompletionItemKind.Color : CompletionItemKind.Constant
-              let documentation: string | undefined
-
-              if (color && typeof color !== 'string') {
-                documentation = formatColor(color)
-              }
-
-              items.push({
-                label: className,
-                kind,
-                ...(documentation ? { documentation } : {}),
-                sortText: naturalExpand(index, state.classList.length),
-              })
-
-              return items
-            }, [] as CompletionItem[]),
-          ),
+          isIncomplete: hasGroups,
+          items: items.concat(classItems),
         },
         {
-          data: {
-            ...(state.completionItemData ?? {}),
-            ...(important ? { important } : {}),
-            variants: existingVariants,
-          },
+          data: defaultData,
           range: replacementRange,
         },
         state.editor.capabilities.itemDefaults,
@@ -2271,7 +2257,7 @@ export async function resolveCompletionItem(
   item: CompletionItem,
 ): Promise<CompletionItem> {
   if (
-    ['helper', 'directive', 'variant', 'layer', '@tailwind', 'filesystem'].includes(
+    ['helper', 'directive', 'variant', 'layer', '@tailwind', 'filesystem', 'classGroup'].includes(
       item.data?._type,
     )
   ) {

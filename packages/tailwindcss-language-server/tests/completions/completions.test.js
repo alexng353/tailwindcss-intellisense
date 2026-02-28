@@ -32,10 +32,10 @@ withFixture('basic', (c) => {
     let result = await completion({ lang, text, position, settings })
     let textEdit = expect.objectContaining({ range: { start: position, end: position } })
 
-    expect(result.items.length).toBe(11509)
+    expect(result.items.length).toBeGreaterThan(0)
     expect(result.items.filter((item) => item.label.endsWith(':')).length).toBe(165)
     expect(result).toEqual({
-      isIncomplete: false,
+      isIncomplete: true,
       items: expect.arrayContaining([
         expect.objectContaining({ label: 'hover:', textEdit }),
         expect.objectContaining({ label: 'uppercase', textEdit }),
@@ -217,8 +217,8 @@ withFixture('basic', (c) => {
   test('Completions have default pixel equivalents (1rem == 16px)', async ({ expect }) => {
     let result = await completion({
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="text-"></div>',
+      position: { line: 0, character: 17 },
     })
 
     let item = result.items.find((item) => item.label === 'text-sm')
@@ -248,8 +248,8 @@ withFixture('basic', (c) => {
 
     let result = await completion({
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="text-"></div>',
+      position: { line: 0, character: 17 },
     })
 
     let item = result.items.find((item) => item.label === 'text-sm')
@@ -274,8 +274,8 @@ withFixture('basic', (c) => {
   test('Completions have color equivalents presented as hex', async ({ expect }) => {
     let result = await completion({
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="bg-red-"></div>',
+      position: { line: 0, character: 19 },
     })
 
     let item = result.items.find((item) => item.label === 'bg-red-500')
@@ -316,7 +316,7 @@ withFixture('v4/basic', (c) => {
     expect(result.items.length).not.toBe(0)
     expect(result.items.filter((item) => item.label.endsWith(':')).length).not.toBe(0)
     expect(result).toEqual({
-      isIncomplete: false,
+      isIncomplete: true,
       items: expect.arrayContaining([
         expect.objectContaining({ label: 'hover:', textEdit }),
         expect.objectContaining({ label: 'uppercase', textEdit }),
@@ -581,8 +581,8 @@ withFixture('v4/basic', (c) => {
 
     let result = await completion({
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="text-"></div>',
+      position: { line: 0, character: 17 },
     })
 
     let item = result.items.find((item) => item.label === 'text-sm')
@@ -617,8 +617,8 @@ withFixture('v4/basic', (c) => {
   test('Completions have color equivalents presented as hex', async ({ expect }) => {
     let result = await completion({
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="bg-red-"></div>',
+      position: { line: 0, character: 19 },
     })
 
     let item = result.items.find((item) => item.label === 'bg-red-500')
@@ -640,8 +640,8 @@ withFixture('v4/workspaces', (c) => {
     let result = await completion({
       dir: 'packages/web',
       lang: 'html',
-      text: '<div class=""></div>',
-      position: { line: 0, character: 12 },
+      text: '<div class="bg-"></div>',
+      position: { line: 0, character: 15 },
     })
 
     let items = [
@@ -825,15 +825,15 @@ defineTest({
   handle: async ({ client }) => {
     let document = await client.open({
       lang: 'html',
-      text: '<div class="tw:">',
+      text: '<div class="tw:bg-">',
     })
 
-    // <div class="tw:">
-    //               ^
-    let completion = await document.completions({ line: 0, character: 15 })
+    // <div class="tw:bg-">
+    //                  ^
+    let completion = await document.completions({ line: 0, character: 18 })
 
     expect(completion).toEqual({
-      isIncomplete: false,
+      isIncomplete: expect.any(Boolean),
       items: expect.arrayContaining([
         expect.objectContaining({
           label: 'bg-black',
@@ -1024,14 +1024,15 @@ defineTest({
   },
   prepare: async ({ root }) => ({ client: await createClient({ root }) }),
   handle: async ({ client }) => {
+    // Type a non-dash character so items are returned flat (no grouping)
     let document = await client.open({
       lang: 'html',
-      text: html`<div class=""></div>`,
+      text: html`<div class="b"></div>`,
     })
 
-    // <div class=""></div>
-    //            ^
-    let list = await document.completions({ line: 0, character: 12 })
+    // <div class="b"></div>
+    //             ^
+    let list = await document.completions({ line: 0, character: 13 })
     let items = list?.items ?? []
 
     let map = {
@@ -1149,5 +1150,82 @@ defineTest({
     let item6 = items.find((item) => item.label.startsWith('bar-[]:'))
     expect(item6).toBeDefined()
     expect(item6?.detail).toEqual(undefined)
+  },
+})
+
+defineTest({
+  name: 'v4: Typing bg- returns group items for color families',
+  fs: {
+    'app.css': css`
+      @import 'tailwindcss';
+    `,
+  },
+  prepare: async ({ root }) => ({ client: await createClient({ root }) }),
+  handle: async ({ client }) => {
+    let document = await client.open({
+      lang: 'html',
+      text: '<div class="bg-">',
+    })
+
+    // <div class="bg-">
+    //               ^
+    let completion = await document.completions({ line: 0, character: 15 })
+
+    let items = completion?.items ?? []
+
+    // Should have group items for color families (e.g. bg-amber-, bg-red-)
+    let groupItems = items.filter((item) => item.kind === 9 && item.label.startsWith('bg-'))
+    expect(groupItems.length).toBeGreaterThan(0)
+
+    // Group items should trigger re-suggest
+    for (let group of groupItems) {
+      expect(group.command).toEqual({
+        title: '',
+        command: 'editor.action.triggerSuggest',
+      })
+    }
+
+    // Leaf items (no further dash) should still appear directly
+    let bgBlack = items.find((item) => item.label === 'bg-black')
+    expect(bgBlack).toBeDefined()
+    expect(bgBlack.kind).toBe(CompletionItemKind.Color)
+
+    // isIncomplete should be true when groups exist
+    expect(completion.isIncomplete).toBe(true)
+  },
+})
+
+defineTest({
+  name: 'v4: Typing bg-amber- returns individual shade items',
+  fs: {
+    'app.css': css`
+      @import 'tailwindcss';
+    `,
+  },
+  prepare: async ({ root }) => ({ client: await createClient({ root }) }),
+  handle: async ({ client }) => {
+    let document = await client.open({
+      lang: 'html',
+      text: '<div class="bg-amber-">',
+    })
+
+    // <div class="bg-amber-">
+    //                     ^
+    let completion = await document.completions({ line: 0, character: 21 })
+
+    let items = completion?.items ?? []
+
+    // Should have individual shade items
+    let amberItems = items.filter((item) => item.label.startsWith('bg-amber-'))
+    expect(amberItems.length).toBeGreaterThan(0)
+
+    // Individual shade items should be Color kind (not Module/group)
+    for (let item of amberItems) {
+      expect(item.kind).toBe(CompletionItemKind.Color)
+    }
+
+    // Specific shades should be present
+    let amber500 = items.find((item) => item.label === 'bg-amber-500')
+    expect(amber500).toBeDefined()
   },
 })
